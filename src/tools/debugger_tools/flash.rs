@@ -12,7 +12,9 @@ impl EmbeddedDebuggerToolHandler {
     // Flash Programming Tools (4 tools)
     // =============================================================================
 
-    #[tool(description = "Erase flash memory sectors or entire chip")]
+    #[tool(
+        description = "Erase flash memory when erase is allowed. erase_type \"all\" clears the chip. erase_type \"sectors\" erases by address range (address + size); probe-rs erases each sector fully inside that range."
+    )]
     async fn flash_erase(
         &self,
         Parameters(args): Parameters<FlashEraseArgs>,

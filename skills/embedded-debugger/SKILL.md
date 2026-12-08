@@ -44,10 +44,11 @@ One tool set runs over two interchangeable engines, chosen at `connect`:
   over its GDB port via `openocd_address` (default `127.0.0.1:3333`). Use for
   chips probe-rs does not cover well (e.g. Xtensa ESP32 via openocd-esp32).
   Memory access and halt/run/step/reset are validated on real ESP32-S3; flash
-  and RTT are not available on this backend. Register reads currently use ARM
-  gdb register numbers, so PC/SP are wrong on Xtensa (known limitation).
-  `diagnose_fault` and `unwind_exception` are Cortex-M specific and do not
-  apply to Xtensa targets.
+  and RTT are not available on this backend. Register reads use openocd
+  `monitor reg <name>` (openocd resolves `pc`, `sp`/`a1`, and `lr`/`ra`/`a0`
+  per architecture), so PC/SP/LR are correct on Xtensa as well as ARM. They
+  were checked on a real ESP32-S3. `diagnose_fault` and `unwind_exception` are
+  Cortex-M specific and do not apply to Xtensa targets.
   - Start openocd with `gdb_memory_map disable`, otherwise it probes flash on
     the GDB connect, fails, and REJECTS the connection. Example:
     `openocd -f board/esp32s3-builtin.cfg -c "gdb_memory_map disable"`.
@@ -69,9 +70,11 @@ Use MCP tools for session-based operations:
    (full DWARF backtrace on probe-rs; faulting PC/LR on OpenOCD).
 5. Mutating operations only after the user confirms target, file path, and risk:
    `write_memory`, `flash_erase`, `flash_program`, `run_firmware` (probe-rs)
-6. RTT operations after firmware is running: `rtt_attach` (pass `elf_path` so
-   defmt frames decode to text; omit it, or set `defmt: false`, to keep plain
-   text), `rtt_channels`, `rtt_read`, `rtt_write`, `rtt_detach` (probe-rs)
+6. RTT operations after firmware is running (probe-rs): `rtt_attach`,
+   `rtt_channels`, `rtt_read`, `rtt_write`, `rtt_detach`. Pass `elf_path` on
+   `rtt_attach`, or use `run_firmware` with RTT, so defmt frames decode to
+   text. Omit `elf_path`, set `defmt: false`, or use an ELF with no `.defmt`
+   section to keep plain text. Sample firmware: `examples/defmt_rtt`.
 7. `disconnect`
 
 ## Fetch authoritative info yourself

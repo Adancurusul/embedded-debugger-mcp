@@ -1,0 +1,25 @@
+[package]
+name = "defmt_rtt_demo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Minimal Cortex-M firmware that logs with defmt over RTT"
+
+[dependencies]
+cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.5"
+defmt = "1.2"
+defmt-rtt = "1.3"
+panic-halt = "0.2.0"
+
+[profile.dev]
+opt-level = 1
+debug = 2
+panic = "abort"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+debug = 2
+codegen-units = 1
+panic = "abort"

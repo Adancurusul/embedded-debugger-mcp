@@ -18,6 +18,10 @@ MCP 工具——探针发现、目标控制、内存、断点、Flash、RTT，�
   在 connect 时选择。已在真实 ESP32-S3 上验证。
 - MCP 工具覆盖探针发现、目标连接、核心控制、内存访问、断点、Flash 编程、RTT 通信
   和崩溃诊断（`diagnose_fault`、`unwind_exception`）。
+- probe-rs 后端支持 STM32U3（probe-rs 0.32，该系列在 0.31 加入）。`connect`
+  使用封装名，例如 `STM32U375CETx`。
+- RTT 上可选的 defmt 解码。传入固件 ELF 后，`rtt_read` 返回解码后的日志行。
+  见下方「RTT 上的 defmt」。
 - CLI 命令覆盖环境检查、配置查看、探针列表、MCP 启动和 skill prompt 输出。
 - 内置 Codex / Claude Code 兼容 skill: `skills/embedded-debugger`。
 - 发布检查覆盖 rustfmt、clippy、测试、文档、打包和 STM32 demo 构建。
@@ -66,6 +70,11 @@ embedded-debugger-mcp serve
 
 为了兼容旧配置，不带子命令运行 `embedded-debugger-mcp` 也会通过 stdio
 启动 MCP 服务。
+
+使用 MCP 2026-07-28（SEP-2575）的客户端，包括 Google Antigravity 和较新的
+Gemini CLI，会在 `initialize` 之前发送 `server/discover`。服务器对该方法以及
+其它未实现的方法回复 JSON-RPC `-32601`（method not found），客户端据此完成
+旧版握手。
 
 MCP 客户端配置示例:
 
@@ -165,10 +174,11 @@ validator 时验证标准 `SKILL.md` 布局，第三个命令验证 Claude Code 
 - `backend: "openocd"`（实验性）——通过 GDB Remote Serial Protocol 连接一个已运行
   的 `openocd`（`openocd_address`，默认 `127.0.0.1:3333`），用于 probe-rs 覆盖不佳的
   芯片（如 Xtensa ESP32，走 openocd-esp32）。内存读写与 halt/run/step/reset 已在真实
-  ESP32-S3 上验证；flash 与 RTT 暂仅 probe-rs。读寄存器目前用 ARM 的 gdb 寄存器号，
-  在 Xtensa 上 PC/SP 会不对（已知局限）；`diagnose_fault` 与 `unwind_exception` 是
-  Cortex-M 专属。启动 openocd 时须加 `gdb_memory_map disable`，否则它会在 GDB 连接时
-  探 flash 失败并拒绝连接，例如
+  ESP32-S3 上验证；flash 与 RTT 暂仅 probe-rs。读寄存器走 openocd 的
+  `monitor reg <name>`，由 openocd 按架构解析名称（`pc`、`sp`/`a1`、
+  `lr`/`ra`/`a0`）。PC、SP、LR 已在真实 ESP32-S3 上核对。`diagnose_fault` 与
+  `unwind_exception` 仍是 Cortex-M 专属，不适用于 Xtensa。启动 openocd 时须加
+  `gdb_memory_map disable`，否则它会在 GDB 连接时探 flash 失败并拒绝连接，例如
   `openocd -f board/esp32s3-builtin.cfg -c "gdb_memory_map disable"`。
 
 对 AI 而言两者是同一套工具，只有 `connect` 参数不同。
@@ -222,7 +232,7 @@ Flash:
 
 | 工具 | 用途 |
 |------|------|
-| `flash_erase` | 在擦除权限开启时擦除 Flash。 |
+| `flash_erase` | 在擦除权限开启时擦除 Flash。`sectors` 按地址范围擦除，probe-rs 会擦除完整落在该范围内的每个扇区。 |
 | `flash_program` | 通过 probe-rs Flash 算法烧录 ELF、HEX 或 BIN。 |
 | `flash_verify` | 将原始期望数据与目标 Flash 内容比较。 |
 | `run_firmware` | 擦除、烧录、复位/运行，并可选择连接 RTT。 |
@@ -236,6 +246,30 @@ RTT:
 | `rtt_channels` | 列出发现的 RTT 通道。 |
 | `rtt_read` | 从上行通道读取，并遵守最大字节数和超时限制。已加载 defmt 表时解码日志帧，否则仍为纯文本。 |
 | `rtt_write` | 向下行通道写入。 |
+
+## RTT 上的 defmt
+
+使用 [defmt](https://defmt.ferrous-systems.com/) 的固件把压缩帧写到 RTT 上行通道，
+并把格式字符串放在 ELF 的 `.defmt` 段里。解码方式：
+
+- 在 `rtt_attach` 或 `rtt_read` 上传入指向该 ELF 的 `elf_path`。
+- `run_firmware` 在开启 RTT 时会加载同一份 ELF，之后的 `rtt_read` 直接解码。
+- `rtt_read` 返回解码后的日志行。跨多次读取拆开的帧会在后续读取里补齐。
+
+不传 `elf_path`、把 `defmt` 设为 `false`，或指向没有 `.defmt` 段的 ELF，读到的仍是纯文本。
+
+最小示例固件在 `examples/defmt_rtt`。它只做 `cargo check`（不需要探针）。内存布局
+按 STM32F4 一类芯片给出，烧录前请按实际芯片改 `memory.x` 和芯片名。
+
+```bash
+cd examples/defmt_rtt
+rustup target add thumbv7em-none-eabi
+cargo check --locked
+```
+
+固件烧录并运行后，对 `rtt_attach` 传入该 ELF 的 `elf_path`，或用同一份 ELF 调用
+开启了 RTT 的 `run_firmware`，再 `rtt_read`。详见
+[examples/defmt_rtt/README.md](examples/defmt_rtt/README.md)。
 
 ## 崩溃诊断
 
@@ -259,7 +293,9 @@ RTT:
 - 可选内存范围限制使用配置中的目标 memory region。
 - 固件文件路径会做 canonicalize；如果配置了 `security.allowed_file_paths`，
   还会检查路径是否在允许目录内，并检查文件大小限制。
-- 任意地址的 sector erase 目前会被拒绝，直到实现目标相关的 sector 映射。
+- `flash_erase` 的类型 `sectors` 按地址范围擦除（传入 `address` 和 `size`）。
+  probe-rs 会擦除完整落在该范围内的每个扇区。未开启 `security.allow_flash_erase`
+  或 `flash.allow_erase` 时，该调用仍会被拒绝。
 - `flash_verify` 做原始数据比较。文件方式验证请使用原始 BIN 文件或十六进制数据。
 
 生成起始配置:
@@ -295,6 +331,8 @@ python3 .github/scripts/validate_skill.py skills/embedded-debugger
 claude plugin validate .
 embedded-debugger-mcp skill install --target both --home /tmp/embedded-debugger-skill-home --force --json
 (cd examples/STM32_demo && CARGO_TARGET_DIR=/tmp/embedded-debugger-mcp-stm32-target cargo +nightly check --locked)
+rustup target add thumbv7em-none-eabi
+(cd examples/defmt_rtt && cargo check --locked)
 ```
 
 ## 致谢

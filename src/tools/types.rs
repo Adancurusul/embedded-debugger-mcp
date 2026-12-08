@@ -197,7 +197,9 @@ pub struct ClearBreakpointArgs {
 pub struct FlashEraseArgs {
     /// Session ID
     pub session_id: String,
-    /// Erase type: "all" for full chip, "sectors" for specific sectors
+    /// Erase type: "all" for the whole chip, "sectors" for an address range.
+    /// `sectors` needs `address` and `size`. probe-rs erases each sector fully
+    /// inside that range.
     #[serde(default = "default_erase_all")]
     pub erase_type: String,
     /// Start address for sector erase (hex string like "0x8000000" or decimal)

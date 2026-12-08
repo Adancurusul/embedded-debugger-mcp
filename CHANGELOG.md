@@ -2,11 +2,17 @@
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-08
+
+STM32U3 via probe-rs 0.32, defmt decoding on RTT, and a stdio handshake that
+survives pre-`initialize` traffic.
+
 ### Added
 - **defmt log decoding on RTT.** `rtt_attach` and `rtt_read` take an optional `elf_path`. When that ELF (or the one `run_firmware` already used) contains a `.defmt` section, up-channel bytes are decoded with `defmt-decoder` into readable lines, including frames split across reads. Plain-text RTT is unchanged when the ELF has no `.defmt` table or `defmt` is set to false. Addresses #8.
+- **defmt RTT demo** at `examples/defmt_rtt`. `cargo check` only (no probe). Attach with `elf_path` so `rtt_read` returns decoded lines.
 
 ### Fixed
-- Stdio handshake with MCP clients that send `server/discover` (MCP 2026-07-28 / SEP-2575) or other traffic before `initialize`. rmcp 0.3.2 treated those frames as a dead stream (`ConnectionClosed("initialized request")`). The server now answers unknown methods with JSON-RPC `-32601` and finishes the legacy handshake. Approach based on PR #9 by Alka-q.
+- Stdio handshake with MCP clients that send `server/discover` (MCP 2026-07-28 / SEP-2575) or other traffic before `initialize`. rmcp 0.3.2 treated those frames as a dead stream (`ConnectionClosed("initialized request")`). The server now answers unknown methods with JSON-RPC `-32601` and finishes the legacy handshake. Approach based on PR #9 by Alka-q. Clients called out there include Google Antigravity and recent Gemini CLI builds.
 
 ### Changed
 - Bumped `probe-rs` from 0.25 to 0.32 (and added `probe-rs-debug` 0.32). STM32U3
@@ -17,6 +23,25 @@
   callback and an address range (`erase` / `erase_all`), image programming
   uses `ElfLoader` / `HexLoader` / `BinLoader` instead of `flashing::Format`,
   and DWARF unwind lives in `probe-rs-debug` with an explicit frame limit.
+
+### Docs
+- Safety notes: `flash_erase` type `sectors` erases by address range. probe-rs
+  erases each sector fully inside that range. Erase still requires
+  `security.allow_flash_erase` or `flash.allow_erase`.
+- OpenOCD register reads are documented as `monitor reg <name>`. PC/SP/LR work
+  across ARM and Xtensa (checked on ESP32-S3). `diagnose_fault` and
+  `unwind_exception` stay Cortex-M only. `gdb_memory_map disable` is unchanged.
+- MCP mode notes the SEP-2575 `server/discover` handshake. Running the binary
+  with no subcommand still serves MCP over stdio.
+- README (EN/ZH) and the bundled skill describe defmt usage and the
+  `examples/defmt_rtt` demo.
+
+### Tests
+- Stdio: a pre-`initialize` `server/discover` (`-32601`) still accepts
+  `initialize` and reaches the ready handshake.
+- defmt: an ELF with a `.defmt` table loads a decoder; a missing table or
+  `defmt` disabled stays plain text; a frame split across reads completes on
+  the next chunk. Offline only.
 
 ### Notes
 - STM32U3 is supported on the **probe-rs** backend. Pass a probe-rs package

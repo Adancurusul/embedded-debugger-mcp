@@ -26,3 +26,21 @@ CARGO_TARGET_DIR=/tmp/embedded-debugger-mcp-stm32-target cargo +nightly check --
 ```
 
 See [STM32_demo/README.md](STM32_demo/README.md).
+
+## defmt_rtt
+
+[defmt_rtt](defmt_rtt/) is a small Cortex-M firmware that logs with `defmt`
+over RTT. It exists so `rtt_attach` / `run_firmware` can be pointed at an ELF
+that contains a `.defmt` section.
+
+Build check (no probe):
+
+```bash
+cd defmt_rtt
+rustup target add thumbv7em-none-eabi
+cargo check --locked
+```
+
+The memory map is a starting point for an STM32F4-class part. Change
+`memory.x` and the chip name before flashing a real board. See
+[defmt_rtt/README.md](defmt_rtt/README.md).

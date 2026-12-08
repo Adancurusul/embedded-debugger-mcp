@@ -20,6 +20,10 @@ Language versions: [English](README.md) | [中文](README_zh.md)
 - MCP tools for probe discovery, target connection, core control, memory access,
   breakpoints, flash programming, RTT communication, and crash diagnosis
   (`diagnose_fault`, `unwind_exception`).
+- STM32U3 on the probe-rs backend, through probe-rs 0.32 (the family was added
+  in 0.31). `connect` takes a package name such as `STM32U375CETx`.
+- Optional defmt decoding on RTT. Pass the firmware ELF and `rtt_read` returns
+  decoded log lines. See [defmt on RTT](#defmt-on-rtt).
 - CLI commands for environment checks, configuration inspection, probe listing,
   MCP serving, and skill prompt handoff.
 - A Codex/Claude Code compatible skill at `skills/embedded-debugger`.
@@ -70,7 +74,13 @@ embedded-debugger-mcp serve
 ```
 
 For compatibility, running `embedded-debugger-mcp` without a subcommand also
-serves MCP over stdio.
+serves MCP over stdio, which keeps older client configs working.
+
+Clients that speak MCP 2026-07-28 (SEP-2575), including Google Antigravity and
+recent Gemini CLI builds, send `server/discover` before `initialize`. The
+server answers that method, and any other method it does not implement, with
+JSON-RPC `-32601` (method not found). Those clients then finish the legacy
+handshake.
 
 Example MCP client configuration:
 
@@ -174,10 +184,11 @@ The tools run over one of two interchangeable engines, selected at `connect`:
   Remote Serial Protocol. Intended for targets probe-rs does not cover (e.g.
   Xtensa ESP32 via openocd-esp32). Memory access and halt/run/step/reset are
   validated on real ESP32-S3; flash and RTT are probe-rs only. Register reads
-  currently use ARM gdb register numbers, so PC/SP are wrong on Xtensa (known
-  limitation); `diagnose_fault` and `unwind_exception` are Cortex-M specific.
-  Start openocd with `gdb_memory_map disable`, otherwise it probes flash on the
-  GDB connect, fails, and rejects the connection — e.g.
+  use openocd's `monitor reg <name>`, so openocd resolves `pc`, `sp`/`a1`, and
+  `lr`/`ra`/`a0` per architecture. PC, SP, and LR were checked on a real
+  ESP32-S3. `diagnose_fault` and `unwind_exception` stay Cortex-M only and do
+  not apply to Xtensa. Start openocd with `gdb_memory_map disable`, otherwise
+  it probes flash on the GDB connect, fails, and rejects the connection — e.g.
   `openocd -f board/esp32s3-builtin.cfg -c "gdb_memory_map disable"`.
 
 The AI sees the same tool set for both; only `connect` arguments change.
@@ -233,7 +244,7 @@ Flash:
 
 | Tool | Purpose |
 |------|---------|
-| `flash_erase` | Erase flash when erase permissions are enabled. |
+| `flash_erase` | Erase flash when erase permissions are enabled. Type `sectors` takes an address range; probe-rs erases each sector fully inside that range. |
 | `flash_program` | Program ELF, HEX, or BIN files through probe-rs flash algorithms. |
 | `flash_verify` | Compare raw expected data with target flash contents. |
 | `run_firmware` | Erase, program, reset/run, and optionally attach RTT. |
@@ -247,6 +258,35 @@ RTT:
 | `rtt_channels` | List discovered RTT channels. |
 | `rtt_read` | Read from an up channel with max byte and timeout limits. defmt frames are decoded when a table is loaded; plain text otherwise. |
 | `rtt_write` | Write to a down channel. |
+
+## defmt on RTT
+
+Firmware that logs with [defmt](https://defmt.ferrous-systems.com/) writes
+compact frames on an RTT up channel and stores the format strings in the ELF
+`.defmt` section. To decode them:
+
+- Pass `elf_path` on `rtt_attach` or on `rtt_read`, pointing at that ELF.
+- `run_firmware` with RTT enabled loads the same ELF, so a later `rtt_read`
+  decodes without a second path.
+- `rtt_read` then returns decoded lines. A frame split across reads is
+  completed on the later read.
+
+Omit `elf_path`, set `defmt` to `false`, or point at an ELF with no `.defmt`
+section to keep the plain-text view.
+
+A small firmware sample lives in `examples/defmt_rtt`. It is a `cargo check`
+(no probe). The memory map is a starting point for an STM32F4-class part;
+change `memory.x` and the chip name for the board you flash.
+
+```bash
+cd examples/defmt_rtt
+rustup target add thumbv7em-none-eabi
+cargo check --locked
+```
+
+After that ELF is programmed and running, call `rtt_attach` with `elf_path`
+set to it, or `run_firmware` with RTT enabled and the same ELF, then
+`rtt_read`. See [examples/defmt_rtt/README.md](examples/defmt_rtt/README.md).
 
 ## Crash Diagnosis
 
@@ -275,8 +315,10 @@ to Xtensa (ESP32) targets. The firmware must be built with debug info
 - Firmware file paths are canonicalized, checked against
   `security.allowed_file_paths` when configured, and checked against size
   limits.
-- Sector erase by arbitrary address is rejected until target-specific sector
-  mapping is implemented.
+- `flash_erase` with type `sectors` erases by address range (`address` and
+  `size`). probe-rs erases each flash sector fully inside that range. The call
+  is still rejected unless `security.allow_flash_erase` or `flash.allow_erase`
+  is enabled.
 - `flash_verify` supports raw data comparison. Use raw BIN files or hex data for
   file-based verification.
 
@@ -313,6 +355,8 @@ python3 .github/scripts/validate_skill.py skills/embedded-debugger
 claude plugin validate .
 embedded-debugger-mcp skill install --target both --home /tmp/embedded-debugger-skill-home --force --json
 (cd examples/STM32_demo && CARGO_TARGET_DIR=/tmp/embedded-debugger-mcp-stm32-target cargo +nightly check --locked)
+rustup target add thumbv7em-none-eabi
+(cd examples/defmt_rtt && cargo check --locked)
 ```
 
 ## Acknowledgments
