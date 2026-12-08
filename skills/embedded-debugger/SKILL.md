@@ -103,9 +103,14 @@ Behavior and target support depend on tool versions — check them before
 concluding something is unsupported or broken:
 
 - probe-rs version determines which chips and architectures are supported
-  (e.g. Xtensa support is comparatively new). Check `embedded-debugger-mcp doctor`.
+  (e.g. Xtensa support is comparatively new). This server uses probe-rs 0.32,
+  whose built-in registry includes STM32U3 (added in 0.31). `connect` on the
+  probe-rs backend takes a package name such as `STM32U375CETx` or
+  `STM32U385RGTx`. Check `embedded-debugger-mcp doctor`.
 - OpenOCD version and fork matter: the Espressif fork (openocd-esp32) is needed
   for Xtensa ESP32, and some targets need flags like `gdb_memory_map disable`.
+  This server does not ship an OpenOCD STM32U3 script. Use the probe-rs backend
+  for STM32U3 unless the OpenOCD you already started includes `target/stm32u3x.cfg`.
   Check `openocd --version`.
 - Probe firmware (ST-Link / J-Link) can affect connectivity; `probes list`
   reports the connected probe.

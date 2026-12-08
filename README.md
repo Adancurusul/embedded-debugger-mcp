@@ -182,6 +182,16 @@ The tools run over one of two interchangeable engines, selected at `connect`:
 
 The AI sees the same tool set for both; only `connect` arguments change.
 
+STM32U3 (and every other chip this server can attach to) is selected by name
+from probe-rs's built-in target registry. This crate tracks probe-rs 0.32, which
+includes the STM32U3 family added in 0.31. Pass a package name such as
+`STM32U375CETx` or `STM32U385RGTx`, the same way other STM32 parts use names
+like `STM32F407VGTx`. The OpenOCD backend does not embed chip definitions and
+does not gain an STM32U3 script here. It reaches a U3 only if your OpenOCD
+process was started with a target config that supports it (upstream
+`target/stm32u3x.cfg` on recent OpenOCD). Probe-rs is the supported path for
+STM32U3.
+
 ## MCP Tool Set
 
 Probe management:

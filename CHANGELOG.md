@@ -5,6 +5,26 @@
 ### Fixed
 - Stdio handshake with MCP clients that send `server/discover` (MCP 2026-07-28 / SEP-2575) or other traffic before `initialize`. rmcp 0.3.2 treated those frames as a dead stream (`ConnectionClosed("initialized request")`). The server now answers unknown methods with JSON-RPC `-32601` and finishes the legacy handshake. Approach based on PR #9 by Alka-q.
 
+### Changed
+- Bumped `probe-rs` from 0.25 to 0.32 (and added `probe-rs-debug` 0.32). STM32U3
+  chips are resolved by the built-in target registry that `connect` already
+  uses, the same way as other STM32 families. Upstream added the family in
+  probe-rs 0.31.0 (`STM32U375*`, `STM32U385*`, for example `STM32U375CETx`).
+- Adapted the probe-rs call sites to 0.32: flash erase takes a progress
+  callback and an address range (`erase` / `erase_all`), image programming
+  uses `ElfLoader` / `HexLoader` / `BinLoader` instead of `flashing::Format`,
+  and DWARF unwind lives in `probe-rs-debug` with an explicit frame limit.
+
+### Notes
+- STM32U3 is supported on the **probe-rs** backend. Pass a probe-rs package
+  name such as `STM32U375CETx` or `STM32U385RGTx`.
+- The OpenOCD backend is unchanged and still does not ship a chip script.
+  It can talk to an STM32U3 only when the OpenOCD process you already started
+  was given a target config that supports that chip (upstream OpenOCD
+  `target/stm32u3x.cfg` on recent builds). This project does not vendor an
+  OpenOCD U3 script. Use probe-rs for STM32U3.
+- probe-rs 0.32 requires rustc 1.89 or newer. CI continues to use stable.
+
 ## 0.3.0
 
 Dual debug backend and AI-facing crash diagnosis.

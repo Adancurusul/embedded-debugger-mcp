@@ -14,8 +14,11 @@ categories = ["development-tools", "embedded"]
 # MCP SDK
 rmcp = { version = "0.3.2", features = ["server", "macros", "transport-io"] }
 
-# Core debugging library
-probe-rs = "0.25"
+# Core debugging library. STM32U3 targets arrived in probe-rs 0.31; 0.32 is the
+# latest stable line and is what `connect` resolves chip names against.
+probe-rs = "0.32"
+# DWARF unwind moved out of probe-rs in 0.32.
+probe-rs-debug = "0.32"
 
 # Async runtime
 tokio = { version = "1.41", features = ["full"] }
