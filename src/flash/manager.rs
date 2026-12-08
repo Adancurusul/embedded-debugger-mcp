@@ -7,7 +7,10 @@ use tracing::{debug, info, warn};
 
 // Probe-rs imports
 use probe_rs::{
-    flashing::{self, FlashProgress},
+    flashing::{
+        self, BinLoader, BinOptions, DownloadOptions, ElfLoader, ElfOptions, FlashProgress,
+        HexLoader, ImageLoader,
+    },
     MemoryInterface, Session,
 };
 
@@ -76,7 +79,9 @@ impl FlashManager {
         match erase_type {
             EraseType::All => {
                 debug!("Starting full flash erase");
-                flashing::erase_all(session, FlashProgress::empty()).map_err(|e| {
+                let mut progress = FlashProgress::empty();
+                // Do not consume the target's RTT channels while the flash algo runs.
+                flashing::erase_all(session, &mut progress, false).map_err(|e| {
                     DebugError::FlashOperationFailed(format!("Full erase failed: {}", e))
                 })?;
 
@@ -87,9 +92,31 @@ impl FlashManager {
                 })
             }
             EraseType::Sectors { address, size } => {
-                Err(DebugError::FlashOperationFailed(format!(
-                    "Sector erase by address is not implemented safely for probe-rs 0.25 (requested address 0x{address:08X}, size {size} bytes). Use erase_type='all' or add a target-specific sector-index mapping before enabling this operation."
-                )))
+                if size == 0 {
+                    return Err(DebugError::FlashOperationFailed(
+                        "Sector erase size must be greater than 0".to_string(),
+                    ));
+                }
+                let end = address.checked_add(size as u64).ok_or_else(|| {
+                    DebugError::FlashOperationFailed(
+                        "Sector erase range overflows the address space".to_string(),
+                    )
+                })?;
+                debug!("Erasing flash range 0x{address:08X}..0x{end:08X}");
+                let mut progress = FlashProgress::empty();
+                // probe-rs erases each sector fully contained in address..end.
+                flashing::erase(session, &mut progress, address, end, false).map_err(|e| {
+                    DebugError::FlashOperationFailed(format!("Sector erase failed: {}", e))
+                })?;
+
+                info!(
+                    "Flash range erase completed for 0x{address:08X}..0x{end:08X} ({} bytes)",
+                    size
+                );
+                Ok(EraseResult {
+                    erase_time_ms: start_time.elapsed().as_millis() as u64,
+                    sectors_erased: None,
+                })
             }
         }
     }
@@ -114,47 +141,13 @@ impl FlashManager {
 
         debug!("Programming file: {}", file_path.display());
 
-        // Determine format
-        let probe_format = match format {
-            FileFormat::Auto => {
-                // Auto-detect based on extension
-                match file_path.extension().and_then(|s| s.to_str()) {
-                    Some("elf") => flashing::Format::Elf,
-                    Some("hex") => flashing::Format::Hex,
-                    Some("bin") => flashing::Format::Bin(probe_rs::flashing::BinOptions {
-                        base_address,
-                        skip: 0,
-                    }),
-                    _ => {
-                        return Err(DebugError::FlashOperationFailed(
-                            "Cannot auto-detect file format".to_string(),
-                        ))
-                    }
-                }
-            }
-            FileFormat::Elf => flashing::Format::Elf,
-            FileFormat::Hex => flashing::Format::Hex,
-            FileFormat::Bin => flashing::Format::Bin(probe_rs::flashing::BinOptions {
-                base_address,
-                skip: 0,
-            }),
-        };
+        let loader = image_loader(file_path, format, base_address)?;
 
-        // Setup download options - use default and override what we need
-        let mut options = flashing::DownloadOptions::default();
+        // DownloadOptions::progress is a FlashProgress handler, not an Option.
+        let mut options = DownloadOptions::default();
         options.verify = verify;
-        options.progress = None;
 
-        // Set base address for BIN files - this might need to be handled differently
-        if matches!(probe_format, flashing::Format::Bin(_)) {
-            if let Some(addr) = base_address {
-                // Note: probe-rs API may need different approach for base address
-                warn!("Base address specification for BIN files: 0x{:08X} - may require different API usage", addr);
-            }
-        }
-
-        // Execute programming
-        flashing::download_file_with_options(session, file_path, probe_format, options)
+        flashing::download_file_with_options(session, file_path, loader, options)
             .map_err(|e| DebugError::FlashOperationFailed(format!("Programming failed: {}", e)))?;
 
         let elapsed = start_time.elapsed().as_millis() as u64;
@@ -240,6 +233,32 @@ impl FlashManager {
             bytes_verified: expected_data.len(),
             mismatches,
         })
+    }
+}
+
+fn image_loader(
+    file_path: &Path,
+    format: FileFormat,
+    base_address: Option<u64>,
+) -> Result<Box<dyn ImageLoader>> {
+    let bin = || {
+        Box::new(BinLoader(BinOptions {
+            base_address,
+            skip: 0,
+        })) as Box<dyn ImageLoader>
+    };
+    match format {
+        FileFormat::Auto => match file_path.extension().and_then(|s| s.to_str()) {
+            Some("elf") => Ok(Box::new(ElfLoader(ElfOptions::default()))),
+            Some("hex") => Ok(Box::new(HexLoader)),
+            Some("bin") => Ok(bin()),
+            _ => Err(DebugError::FlashOperationFailed(
+                "Cannot auto-detect file format".to_string(),
+            )),
+        },
+        FileFormat::Elf => Ok(Box::new(ElfLoader(ElfOptions::default()))),
+        FileFormat::Hex => Ok(Box::new(HexLoader)),
+        FileFormat::Bin => Ok(bin()),
     }
 }
 

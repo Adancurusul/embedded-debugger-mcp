@@ -207,7 +207,7 @@ impl RttManager {
         // Store session reference
         self.session = Some(session.clone());
 
-        // Note: memory_map not needed for probe-rs 0.25 attach_region API
+        // attach_region takes a ScanRegion; the target memory map is not an argument.
 
         // Get the session and core to perform RTT attachment
         let mut session_guard = session.lock().await;

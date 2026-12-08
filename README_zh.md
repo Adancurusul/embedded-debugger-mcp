@@ -173,6 +173,14 @@ validator 时验证标准 `SKILL.md` 布局，第三个命令验证 Claude Code 
 
 对 AI 而言两者是同一套工具，只有 `connect` 参数不同。
 
+STM32U3（以及本服务能挂接的其他芯片）由 probe-rs 内置目标库按名称解析。本仓库
+使用 probe-rs 0.32，其中包含 0.31 起加入的 STM32U3 系列。`target_chip` 填
+probe-rs 的封装名，例如 `STM32U375CETx` 或 `STM32U385RGTx`，与其他 STM32
+（如 `STM32F407VGTx`）相同。OpenOCD 后端不内置芯片定义，本仓库也不附带 STM32U3
+脚本；只有当你启动的 OpenOCD 进程本身带有对应 target 配置（较新的上游 OpenOCD
+提供 `target/stm32u3x.cfg`）时，OpenOCD 路径才能连上 U3。STM32U3 的支持路径是
+probe-rs。
+
 ## MCP 工具集
 
 探针管理:

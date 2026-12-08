@@ -75,9 +75,10 @@ impl EmbeddedDebuggerToolHandler {
                         args.session_id,
                         args.erase_type,
                         result.erase_time_ms,
-                        match result.sectors_erased {
-                            Some(count) => format!("Sectors Erased: {}", count),
-                            None => "Full chip erased".to_string(),
+                        match args.erase_type.as_str() {
+                            "all" => "Full chip erased".to_string(),
+                            "sectors" => "Address range erased. probe-rs erases each sector fully inside the requested range.".to_string(),
+                            other => format!("Erase type: {other}"),
                         }
                     );
 

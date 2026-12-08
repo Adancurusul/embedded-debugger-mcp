@@ -211,7 +211,7 @@ impl EmbeddedDebuggerToolHandler {
                                     "Failed to attach to target '{}'\n\n\
                                     Error: {}\n\n\
                                     Suggestions:\n\
-                                    - Check target chip name (try: STM32F407VGTx, nRF52840_xxAA)\n\
+                                    - Check target chip name (probe-rs package name, e.g. STM32F407VGTx, STM32U375CETx, nRF52840_xxAA)\n\
                                     - Ensure target is powered and connected\n\
                                     - Verify SWD/JTAG connections",
                                     args.target_chip, e
