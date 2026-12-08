@@ -5,7 +5,8 @@ use embedded_debugger_mcp::config::{
     Command as CliCommand, ConfigCommand, ProbeCommand, SkillCommand,
 };
 use embedded_debugger_mcp::debugger::discovery::ProbeDiscovery;
-use rmcp::{transport::stdio, ServiceExt};
+use embedded_debugger_mcp::stdio_compat::compat_stdio;
+use rmcp::ServiceExt;
 use serde::Serialize;
 use std::process::Command as ProcessCommand;
 use tracing::{debug, error, info};
@@ -148,9 +149,11 @@ async fn run_cli_command(
 }
 
 async fn run_mcp_server(config: Config) -> Result<(), Box<dyn std::error::Error>> {
-    // Create and serve the handler using rust-sdk standard pattern
+    // rmcp 0.3.2 closes stdio when a frame does not decode. `compat_stdio`
+    // answers `server/discover` and keeps other pre-handshake traffic away
+    // from that state machine. See `stdio_compat`.
     let service = EmbeddedDebuggerToolHandler::new(config)
-        .serve(stdio())
+        .serve(compat_stdio())
         .await
         .inspect_err(|e| {
             error!("Serving error: {:?}", e);
