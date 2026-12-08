@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Stdio handshake with MCP clients that send `server/discover` (MCP 2026-07-28 / SEP-2575) or other traffic before `initialize`. rmcp 0.3.2 treated those frames as a dead stream (`ConnectionClosed("initialized request")`). The server now answers unknown methods with JSON-RPC `-32601` and finishes the legacy handshake. Approach based on PR #9 by Alka-q.
+
 ## 0.3.0
 
 Dual debug backend and AI-facing crash diagnosis.
