@@ -242,10 +242,10 @@ RTT:
 
 | Tool | Purpose |
 |------|---------|
-| `rtt_attach` | Attach to a SEGGER RTT control block. |
+| `rtt_attach` | Attach to a SEGGER RTT control block. Optional `elf_path` loads a defmt table from the firmware ELF; `defmt` forces decoding on or off. |
 | `rtt_detach` | Detach RTT. |
 | `rtt_channels` | List discovered RTT channels. |
-| `rtt_read` | Read from an up channel with max byte and timeout limits. |
+| `rtt_read` | Read from an up channel with max byte and timeout limits. defmt frames are decoded when a table is loaded; plain text otherwise. |
 | `rtt_write` | Write to a down channel. |
 
 ## Crash Diagnosis

@@ -4,6 +4,7 @@ use tracing::{debug, error, info};
 
 use super::formatting::parse_address;
 use super::session::EmbeddedDebuggerToolHandler;
+use crate::rtt::{render_rtt_read, DefmtMode};
 use crate::tools::types::*;
 
 #[tool_router(router = rtt_tool_router, vis = "pub")]
@@ -12,7 +13,9 @@ impl EmbeddedDebuggerToolHandler {
     // RTT Communication Tools (5 tools)
     // =============================================================================
 
-    #[tool(description = "Attach to RTT (Real-Time Transfer) for communication with target")]
+    #[tool(
+        description = "Attach to RTT (Real-Time Transfer) for communication with the target. Pass elf_path to decode defmt log frames when the firmware ELF contains a .defmt section; plain-text RTT is unchanged when it does not. Set defmt=false to force raw output."
+    )]
     async fn rtt_attach(
         &self,
         Parameters(args): Parameters<RttAttachArgs>,
@@ -63,6 +66,13 @@ impl EmbeddedDebuggerToolHandler {
             memory_ranges,
         )?;
 
+        let elf_path = match args.elf_path.as_deref() {
+            Some(path) => {
+                Some(self.resolve_allowed_file_path(path, self.config.flash.max_binary_size)?)
+            }
+            None => None,
+        };
+
         // Attach RTT
         {
             let mut rtt_manager = session_arc.rtt_manager.lock().await;
@@ -77,15 +87,18 @@ impl EmbeddedDebuggerToolHandler {
                 Ok(_) => {
                     let up_channels = rtt_manager.up_channel_count();
                     let down_channels = rtt_manager.down_channel_count();
+                    let defmt_status =
+                        apply_defmt_choice(&mut rtt_manager, elf_path.as_deref(), args.defmt);
 
                     let message = format!(
                         "RTT attached successfully!\n\n\
                         Session ID: {}\n\
                         Up Channels (Target to Host): {}\n\
-                        Down Channels (Host to Target): {}\n\n\
+                        Down Channels (Host to Target): {}\n\
+                        {}\n\n\
                         RTT is now ready for real-time communication with the target.\n\
                         Use 'rtt_read' to read from target and 'rtt_write' to send data to target.",
-                        args.session_id, up_channels, down_channels
+                        args.session_id, up_channels, down_channels, defmt_status
                     );
 
                     info!("RTT attached successfully for session: {}", args.session_id);
@@ -149,7 +162,9 @@ impl EmbeddedDebuggerToolHandler {
         }
     }
 
-    #[tool(description = "Read data from RTT up channel (target to host)")]
+    #[tool(
+        description = "Read data from an RTT up channel (target to host). When a defmt table is loaded (elf_path on rtt_attach, rtt_read, or run_firmware), defmt frames are decoded to text. Pass elf_path to load the table, or defmt=false for raw bytes. Plain text is returned when the ELF has no .defmt section."
+    )]
     async fn rtt_read(
         &self,
         Parameters(args): Parameters<RttReadArgs>,
@@ -176,6 +191,13 @@ impl EmbeddedDebuggerToolHandler {
             ));
         }
 
+        let elf_path = match args.elf_path.as_deref() {
+            Some(path) => {
+                Some(self.resolve_allowed_file_path(path, self.config.flash.max_binary_size)?)
+            }
+            None => None,
+        };
+
         // Read from RTT
         {
             let mut rtt_manager = session_arc.rtt_manager.lock().await;
@@ -187,37 +209,43 @@ impl EmbeddedDebuggerToolHandler {
                 return Err(McpError::internal_error(error_msg, None));
             }
 
+            if let Some(path) = elf_path.as_deref() {
+                if let Err(err) = rtt_manager.load_defmt_elf_path(path) {
+                    return Err(McpError::internal_error(
+                        format!(
+                            "Failed to load defmt metadata from {}\n\n{}",
+                            path.display(),
+                            err
+                        ),
+                        None,
+                    ));
+                }
+            }
+
             match rtt_manager
                 .read_channel(args.channel, args.max_bytes, args.timeout_ms)
                 .await
             {
                 Ok(data) => {
                     let data_len = data.len();
-                    let data_str = if data.is_empty() {
-                        "No data available".to_string()
-                    } else {
-                        // Try to decode as UTF-8, fall back to hex if not valid
-                        match String::from_utf8(data.clone()) {
-                            Ok(text) => {
-                                if text
-                                    .chars()
-                                    .all(|c| c.is_ascii_graphic() || c.is_ascii_whitespace())
-                                {
-                                    format!("Text: {}", text)
-                                } else {
-                                    format!("Mixed: {} (hex: {})", text, hex::encode(&data))
-                                }
-                            }
-                            Err(_) => format!("Binary data (hex): {}", hex::encode(&data)),
-                        }
+                    let mode = match args.defmt {
+                        Some(true) => DefmtMode::ForceOn,
+                        Some(false) => DefmtMode::ForceOff,
+                        None => DefmtMode::Auto,
+                    };
+                    let view = rtt_manager.interpret_channel(args.channel, &data, mode);
+                    let (encoding, data_str) = render_rtt_read(&view);
+                    let encoding_line = match encoding {
+                        Some(name) => format!("\nEncoding: {name}"),
+                        None => String::new(),
                     };
 
                     let message = format!(
                         "RTT Read from Channel {}\n\n\
                         Session ID: {}\n\
-                        Bytes Read: {}\n\n\
+                        Bytes Read: {}{}\n\n\
                         Data:\n{}",
-                        args.channel, args.session_id, data_len, data_str
+                        args.channel, args.session_id, data_len, encoding_line, data_str
                     );
 
                     debug!(
@@ -395,7 +423,11 @@ impl EmbeddedDebuggerToolHandler {
                 return Ok(CallToolResult::success(vec![Content::text(message)]));
             }
 
-            let mut message = format!("RTT Channels\n\nSession ID: {}\n\n", args.session_id);
+            let mut message = format!(
+                "RTT Channels\n\nSession ID: {}\n{}\n\n",
+                args.session_id,
+                rtt_manager.describe_defmt()
+            );
 
             // Group channels by direction
             let mut up_channels = Vec::new();
@@ -435,5 +467,31 @@ impl EmbeddedDebuggerToolHandler {
             );
             Ok(CallToolResult::success(vec![Content::text(message)]))
         }
+    }
+}
+
+fn apply_defmt_choice(
+    rtt_manager: &mut crate::rtt::RttManager,
+    elf_path: Option<&std::path::Path>,
+    defmt: Option<bool>,
+) -> String {
+    let load_error = if let Some(path) = elf_path {
+        match rtt_manager.load_defmt_elf_path(path) {
+            Ok(_) => None,
+            Err(err) => Some(format!("defmt: failed to load {}: {err}", path.display())),
+        }
+    } else {
+        None
+    };
+
+    match defmt {
+        Some(false) => rtt_manager.set_defmt_enabled(false),
+        Some(true) => rtt_manager.set_defmt_enabled(true),
+        None => {}
+    }
+
+    match load_error {
+        Some(note) => format!("{note}\n{}", rtt_manager.describe_defmt()),
+        None => rtt_manager.describe_defmt(),
     }
 }
