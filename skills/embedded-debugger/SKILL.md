@@ -69,8 +69,9 @@ Use MCP tools for session-based operations:
    (full DWARF backtrace on probe-rs; faulting PC/LR on OpenOCD).
 5. Mutating operations only after the user confirms target, file path, and risk:
    `write_memory`, `flash_erase`, `flash_program`, `run_firmware` (probe-rs)
-6. RTT operations after firmware is running: `rtt_attach`, `rtt_channels`,
-   `rtt_read`, `rtt_write`, `rtt_detach` (probe-rs)
+6. RTT operations after firmware is running: `rtt_attach` (pass `elf_path` so
+   defmt frames decode to text; omit it, or set `defmt: false`, to keep plain
+   text), `rtt_channels`, `rtt_read`, `rtt_write`, `rtt_detach` (probe-rs)
 7. `disconnect`
 
 ## Fetch authoritative info yourself

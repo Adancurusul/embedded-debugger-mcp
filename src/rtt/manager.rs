@@ -1,6 +1,7 @@
 //! RTT manager implementation using probe-rs RTT API
 
 use crate::error::{DebugError, Result};
+use crate::rtt::defmt_decode::{format_plain_rtt, DefmtLoad, DefmtMode, DefmtSession, RttDataView};
 use probe_rs::{
     rtt::{Rtt, ScanRegion},
     MemoryInterface, Session,
@@ -26,6 +27,10 @@ pub struct RttManager {
     up_channel_count: usize,
     /// Number of down channels discovered
     down_channel_count: usize,
+    /// defmt table for the firmware ELF, when it has a `.defmt` section.
+    defmt: Option<DefmtSession>,
+    /// Session switch. `rtt_read` still decodes only when a table is loaded.
+    defmt_enabled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +64,105 @@ impl RttManager {
             channels: HashMap::new(),
             up_channel_count: 0,
             down_channel_count: 0,
+            defmt: None,
+            defmt_enabled: false,
+        }
+    }
+
+    /// Load defmt metadata from ELF bytes.
+    ///
+    /// `Ok(DefmtLoad::NoTable)` means the file is an ELF without a `.defmt`
+    /// section; plain-text RTT stays in effect. A parse failure leaves any
+    /// previously loaded table untouched.
+    pub fn load_defmt_elf(&mut self, elf: &[u8]) -> Result<DefmtLoad> {
+        match DefmtSession::from_elf(elf)? {
+            Some(session) => {
+                let sites = session.sites();
+                let encoding = session.encoding().to_string();
+                info!("defmt table loaded ({sites} log sites, encoding {encoding})");
+                self.defmt = Some(session);
+                self.defmt_enabled = true;
+                Ok(DefmtLoad::Enabled { sites, encoding })
+            }
+            None => {
+                info!("ELF has no .defmt section; RTT reads stay plain text");
+                self.defmt = None;
+                self.defmt_enabled = false;
+                Ok(DefmtLoad::NoTable)
+            }
+        }
+    }
+
+    /// Load defmt metadata from an ELF path.
+    pub fn load_defmt_elf_path(&mut self, path: &Path) -> Result<DefmtLoad> {
+        let bytes = std::fs::read(path).map_err(|err| {
+            DebugError::RttError(format!("Failed to read ELF file {}: {err}", path.display()))
+        })?;
+        self.load_defmt_elf(&bytes)
+    }
+
+    /// Turn defmt decoding on or off without dropping a loaded table.
+    pub fn set_defmt_enabled(&mut self, enabled: bool) {
+        self.defmt_enabled = enabled;
+    }
+
+    /// `true` when reads should decode defmt frames by default.
+    pub fn defmt_is_active(&self) -> bool {
+        self.defmt_enabled && self.defmt.is_some()
+    }
+
+    /// One-line status for tool output. Reflects the loaded table and the switch.
+    pub fn describe_defmt(&self) -> String {
+        match (&self.defmt, self.defmt_enabled) {
+            (Some(session), true) => format!(
+                "defmt: decoding enabled ({}, {} log sites)",
+                session.encoding(),
+                session.sites()
+            ),
+            (Some(session), false) => format!(
+                "defmt: table loaded ({}, {} log sites) but decoding is off",
+                session.encoding(),
+                session.sites()
+            ),
+            (None, true) => {
+                "defmt: requested, but no .defmt table is loaded; RTT reads stay plain text"
+                    .to_string()
+            }
+            (None, false) => "defmt: no .defmt table; RTT reads stay plain text".to_string(),
+        }
+    }
+
+    /// Turn channel bytes into text.
+    ///
+    /// Plain text is preserved when defmt is off or the ELF has no table.
+    /// `DefmtMode::ForceOn` without a table returns the plain view plus a note.
+    pub fn interpret_channel(&mut self, channel: u32, data: &[u8], mode: DefmtMode) -> RttDataView {
+        let decode = match mode {
+            DefmtMode::ForceOff => false,
+            DefmtMode::ForceOn => true,
+            DefmtMode::Auto => self.defmt_is_active(),
+        };
+        if !decode {
+            return RttDataView::Plain(format_plain_rtt(data));
+        }
+        let Some(session) = self.defmt.as_mut() else {
+            return RttDataView::PlainFallback {
+                text: format_plain_rtt(data),
+                note: "defmt decoding was requested, but this session has no .defmt table. Pass elf_path to firmware built with defmt.".to_string(),
+            };
+        };
+        RttDataView::Defmt(session.decode(channel, data))
+    }
+
+    fn reset_defmt_streams(&mut self) {
+        if let Some(session) = self.defmt.as_mut() {
+            session.reset_channels();
+        }
+    }
+
+    fn note_defmt_elf(&mut self, path: &Path) {
+        if let Err(err) = self.load_defmt_elf_path(path) {
+            warn!("could not load defmt table from {}: {err}", path.display());
         }
     }
 
@@ -84,6 +188,7 @@ impl RttManager {
                 match self.try_rtt_at_address(session.clone(), symbol_addr).await {
                     Ok(_) => {
                         info!("RTT connected successfully using ELF symbol address!");
+                        self.note_defmt_elf(firmware_path);
                         return Ok(());
                     }
                     Err(e) => {
@@ -103,7 +208,9 @@ impl RttManager {
 
         // Phase 2: Memory scanning fallback (original method)
         info!("Using memory scanning fallback approach");
-        self.attach(session, None, None).await
+        self.attach(session, None, None).await?;
+        self.note_defmt_elf(firmware_path);
+        Ok(())
     }
 
     /// Try RTT connection at specific address (used for ELF symbol detection)
@@ -322,9 +429,11 @@ impl RttManager {
             }
         }
 
-        // Store the RTT instance
+        // Store the RTT instance. A new attach starts a new byte stream, so
+        // drop any half-decoded defmt frame from the previous connection.
         self.rtt = Some(rtt);
         self.attached = true;
+        self.reset_defmt_streams();
 
         info!(
             "RTT attachment completed: {} up channels, {} down channels",
@@ -343,6 +452,7 @@ impl RttManager {
         self.channels.clear();
         self.up_channel_count = 0;
         self.down_channel_count = 0;
+        self.reset_defmt_streams();
 
         info!("RTT detached successfully");
         Ok(())

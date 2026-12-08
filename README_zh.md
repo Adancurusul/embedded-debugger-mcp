@@ -231,10 +231,10 @@ RTT:
 
 | 工具 | 用途 |
 |------|------|
-| `rtt_attach` | 连接 SEGGER RTT 控制块。 |
+| `rtt_attach` | 连接 SEGGER RTT 控制块。可选 `elf_path` 从固件 ELF 加载 defmt 表；`defmt` 可强制开启或关闭解码。 |
 | `rtt_detach` | 断开 RTT。 |
 | `rtt_channels` | 列出发现的 RTT 通道。 |
-| `rtt_read` | 从上行通道读取，并遵守最大字节数和超时限制。 |
+| `rtt_read` | 从上行通道读取，并遵守最大字节数和超时限制。已加载 defmt 表时解码日志帧，否则仍为纯文本。 |
 | `rtt_write` | 向下行通道写入。 |
 
 ## 崩溃诊断

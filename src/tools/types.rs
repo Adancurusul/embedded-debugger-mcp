@@ -281,6 +281,16 @@ pub struct RttAttachArgs {
     /// Memory ranges to search for RTT control block
     /// Each range is a tuple of (start_address, end_address)
     pub memory_ranges: Option<Vec<MemoryRange>>,
+    /// Firmware ELF. When it contains a `.defmt` section, later `rtt_read`
+    /// calls decode defmt frames into text. Plain-text RTT is unchanged when
+    /// the ELF has no `.defmt` section. Also picked up from `run_firmware`.
+    #[serde(default)]
+    pub elf_path: Option<String>,
+    /// Set false to keep raw/plain RTT output even if a defmt table is loaded.
+    /// Set true to request decoding (still plain text when no table is loaded).
+    /// Omit to decode automatically once a table is available.
+    #[serde(default)]
+    pub defmt: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -308,6 +318,14 @@ pub struct RttReadArgs {
     /// Timeout in milliseconds
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
+    /// Firmware ELF used to decode defmt frames on this and later reads.
+    /// Same meaning as `rtt_attach.elf_path`.
+    #[serde(default)]
+    pub elf_path: Option<String>,
+    /// Set false to return raw/plain bytes for this read. Set true to decode
+    /// defmt frames. Omit to follow the session (on when a table is loaded).
+    #[serde(default)]
+    pub defmt: Option<bool>,
 }
 
 fn default_max_bytes() -> usize {
