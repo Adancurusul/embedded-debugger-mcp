@@ -86,3 +86,19 @@ jobs:
         env:
           CARGO_TARGET_DIR: /tmp/embedded-debugger-mcp-stm32-target
         run: cargo +nightly check --locked
+
+  defmt-demo:
+    name: defmt RTT demo check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabi
+
+      - name: Check defmt demo firmware
+        working-directory: examples/defmt_rtt
+        run: cargo check --locked

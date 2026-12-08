@@ -68,3 +68,6 @@ build, and local probe-rs support.
 
 The `docs/` directory contains historical design and test notes from development.
 Treat those files as development evidence, not as current release guarantees.
+
+This demo prints plain text through `rtt-target`. For defmt log frames, see
+[examples/defmt_rtt](../defmt_rtt/README.md).

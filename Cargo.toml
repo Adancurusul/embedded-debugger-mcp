@@ -1,6 +1,6 @@
 [package]
 name = "embedded-debugger-mcp"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 authors = ["adancurusul <adancurusul@gmail.com>"]
 description = "A Model Context Protocol server for embedded debugging via probe-rs or OpenOCD - ARM Cortex-M, RISC-V, and Xtensa (ESP32), with memory/flash/RTT and AI crash diagnosis"

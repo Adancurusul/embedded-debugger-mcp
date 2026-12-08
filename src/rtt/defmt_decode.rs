@@ -415,6 +415,68 @@ mod tests {
     }
 
     #[test]
+    fn manager_defmt_disabled_stays_plain_and_split_frames_decode() {
+        const INDEX: u16 = 0x20;
+        let elf = elf_with_logs(&[(INDEX as u64, "sensor={=u8}")], "raw");
+        let frame = raw_frame(INDEX, &[7]);
+        let mut manager = crate::rtt::RttManager::new();
+        let load = manager.load_defmt_elf(&elf).unwrap();
+        assert!(matches!(load, DefmtLoad::Enabled { sites: 1, .. }));
+
+        // `defmt: false` on attach clears the session switch. Auto reads stay
+        // plain text even though the table is loaded.
+        manager.set_defmt_enabled(false);
+        assert!(!manager.defmt_is_active());
+        let disabled = manager.interpret_channel(0, &frame, DefmtMode::Auto);
+        assert_eq!(disabled, RttDataView::Plain(format_plain_rtt(&frame)));
+
+        manager.set_defmt_enabled(true);
+        let first = manager.interpret_channel(0, &frame[..1], DefmtMode::Auto);
+        match first {
+            RttDataView::Defmt(logs) => {
+                assert!(logs.lines.is_empty(), "{logs:?}");
+                assert!(logs.pending, "{logs:?}");
+            }
+            other => panic!("expected a pending defmt frame, got {other:?}"),
+        }
+        let second = manager.interpret_channel(0, &frame[1..], DefmtMode::Auto);
+        match second {
+            RttDataView::Defmt(logs) => {
+                assert!(logs.warnings.is_empty(), "{logs:?}");
+                assert!(!logs.pending, "{logs:?}");
+                assert_eq!(logs.lines, vec!["INFO sensor=7".to_string()]);
+            }
+            other => panic!("expected the completed defmt frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn load_defmt_elf_path_reads_table_and_missing_table_stays_plain() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let with_table = dir.path().join("with-defmt.elf");
+        let plain = dir.path().join("plain.elf");
+        std::fs::write(&with_table, elf_with_logs(&[(0x20, "ready")], "raw")).unwrap();
+        std::fs::write(&plain, elf_without_defmt()).unwrap();
+
+        let mut manager = crate::rtt::RttManager::new();
+        let load = manager.load_defmt_elf_path(&with_table).unwrap();
+        assert_eq!(
+            load,
+            DefmtLoad::Enabled {
+                sites: 1,
+                encoding: "raw".to_string(),
+            }
+        );
+        assert!(manager.defmt_is_active());
+
+        let load = manager.load_defmt_elf_path(&plain).unwrap();
+        assert_eq!(load, DefmtLoad::NoTable);
+        manager.set_defmt_enabled(true);
+        let view = manager.interpret_channel(0, b"hello\n", DefmtMode::Auto);
+        assert_eq!(view, RttDataView::Plain("Text: hello\n".to_string()));
+    }
+
+    #[test]
     fn manager_decodes_when_table_loaded_and_can_force_plain() {
         const INDEX: u16 = 0x20;
         let elf = elf_with_logs(&[(INDEX as u64, "sensor={=u8}")], "raw");

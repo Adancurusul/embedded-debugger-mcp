@@ -594,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn discover_is_method_not_found_and_does_not_forward() {
+    fn discover_is_method_not_found_then_initialize_still_succeeds() {
         let mut state = CompatState::default();
         let response = response_of(dispatch_line(
             &mut state,
@@ -622,6 +622,33 @@ mod tests {
         ));
         assert_eq!(error_code(&response), METHOD_NOT_FOUND);
         assert_eq!(response["id"], json!(1.5));
+        assert_eq!(state.phase, Phase::PreInitialize);
+
+        // Pre-initialize discover must not consume the handshake. initialize
+        // is still forwarded, and notifications/initialized reaches Ready.
+        let forwarded = forward_of(dispatch_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"c","version":"1"}}}"#,
+        ));
+        assert_eq!(forwarded["method"], "initialize");
+        assert_eq!(forwarded["id"], 2);
+        assert_eq!(state.phase, Phase::AwaitingInitialized);
+
+        let forwarded = forwards(dispatch_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        ));
+        assert_eq!(forwarded.len(), 1);
+        assert_eq!(forwarded[0]["method"], "notifications/initialized");
+        assert_eq!(state.phase, Phase::Ready);
+        assert!(state.deferred.is_empty());
+
+        let tools = forward_of(dispatch_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+        ));
+        assert_eq!(tools["method"], "tools/list");
+        assert_eq!(tools["id"], 3);
     }
 
     #[test]
